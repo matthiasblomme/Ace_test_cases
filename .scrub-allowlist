@@ -17,3 +17,9 @@ pack.id.com
 recc.org.uk
 # public site the WebScrapeProxy demo really targets (decision D5)
 www.recc.org.uk
+# generated test-only password for the localhost fixture in AceMcpAgentFailureModes
+pw245d8bb6bcda202a6870
+# generated order ids in the AceMcpAgentFailureModes evidence
+ORD-41b7fab9-7d1c-49f2-bbd9-b6e38a0906a2
+ORD-e831fd32-3511-4b0a-9c9d-d947bfe09bf6
+ORD-3720029e-5ef7-458c-bc3f-8297bf2ba636

@@ -1,0 +1,40 @@
+---
+# AceMcpAgentFailureModes - "after" overrides: the least-privilege recipe plus audit.
+# harness/auth-setup.cmd copies this over <work_dir>/overrides/server.conf.yaml, fills in
+# the vault directory, and copies AgentOpsApi/mcptools.json next to it.
+
+RestAdminListener:
+  port: 7622
+
+ResourceManagers:
+  HTTPConnector:
+    ListenerPort: 7822
+  HTTPSConnector:
+    ListenerPort: 7862
+
+Credentials:
+  ExternalDirectoryVault:
+    directory: '__VAULT_DIR__'
+
+# Fix for Q3: everything the Log nodes write goes to a file the operator can read back.
+ActivityLog:
+  AgentAudit:
+    enabled: true
+    minSeverityLevel: INFO
+    fileName: '__ROOT_DIR__/activity.log'
+    numberOfLogs: 2
+    maxFileSizeMb: 5
+    formatEntries: true
+
+MCP:
+  Admin:
+    # Off unless the admin listener itself is secured: MCP.Admin has no credential of its own.
+    enabled: false
+  Runtime:
+    mcpStartMode: 'automatic'
+    port: 7752
+    uriSuffix: '/mcp'
+    sslMode: 'disabled'
+    mcpCredentialName: 'agentMcp'
+    # false: the agent's MCP credential stops at the MCP layer and never reaches a flow.
+    propagateIdentity: __PROPAGATE__

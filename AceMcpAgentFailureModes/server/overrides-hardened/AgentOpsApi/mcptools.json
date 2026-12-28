@@ -1,0 +1,26 @@
+{
+    "AgentOpsApi_getOrder": {
+        "description": "Reads one order by id. Safe to retry. Pass correlationId (agent/session/call) so the call can be found in the ACE activity log.",
+        "enabled": true,
+        "title": "Reads one order by id",
+        "toolType": "RestApi"
+    },
+    "AgentOpsApi_createOrder": {
+        "description": "Creates a new order. NOT idempotent.",
+        "enabled": false,
+        "title": "Creates an order (not idempotent)",
+        "toolType": "RestApi"
+    },
+    "AgentOpsApi_createOrderIdempotent": {
+        "description": "Creates an order once per requestKey. Generate one requestKey per intended order and reuse it on every retry; a repeated key returns the first order. Pass correlationId (agent/session/call) so the call can be found in the ACE activity log.",
+        "enabled": true,
+        "title": "Creates an order once per requestKey",
+        "toolType": "RestApi"
+    },
+    "AgentOpsApi_slowOperation": {
+        "description": "Waits the given number of seconds, then replies. Test tool for timeouts.",
+        "enabled": true,
+        "title": "Waits, then replies",
+        "toolType": "RestApi"
+    }
+}

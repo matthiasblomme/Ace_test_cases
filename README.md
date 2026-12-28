@@ -222,6 +222,9 @@ What a bare field-to-field `SET` carries over (attributes, children) versus `FIE
 ### HttpReplyStatusCode
 The three documented ways to set an HTTP reply status (`ReplyStatusCode`, `HTTPReplyHeader`, `HTTPResponseHeader`), in `destinationAndMessage` and `message` compute mode.
 
+### AceMcpAgentFailureModes
+What breaks when an AI agent calls ACE MCP tools: retried writes, credentials, tracing and error handling, measured on 13.0.9.0 before and after fixes.
+
 ### AdminMcpErrorVisibility
 What the admin MCP server on 13.0.10.0 shows of a failed flow: an uncaught error, a caught error and a missing ODBC DSN.
 
