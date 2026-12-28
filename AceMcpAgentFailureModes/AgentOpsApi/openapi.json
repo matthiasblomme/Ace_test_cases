@@ -1,0 +1,300 @@
+{
+  "openapi": "3.0.3",
+  "servers": [
+    {
+      "url": "http://localhost:7822/agentops"
+    }
+  ],
+  "info": {
+    "title": "AgentOpsApi",
+    "version": "1.0.0",
+    "description": "Test subject for ACE MCP agent failure modes: one idempotent read, one non-idempotent write, one idempotent write with a dedupe key, and one deliberately slow operation. Every operation records the HTTP headers it received, so the test can show what the MCP layer passes through to a flow."
+  },
+  "paths": {
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "getOrder",
+        "summary": "Reads one order by id",
+        "description": "Idempotent read. Returns a fixed demo order. orderId FAIL makes the flow throw, to test the error contract.",
+        "parameters": [
+          {
+            "name": "orderId",
+            "in": "path",
+            "required": true,
+            "description": "Order identifier. FAIL forces a flow exception.",
+            "schema": {
+              "type": "string",
+              "example": "A-1001"
+            }
+          },
+          {
+            "name": "correlationId",
+            "in": "query",
+            "required": false,
+            "description": "Optional caller correlation id, recorded in the ACE audit and activity log. Use agent/session/call.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The order",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReply"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The flow failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders": {
+      "post": {
+        "operationId": "createOrder",
+        "summary": "Creates an order (not idempotent)",
+        "description": "Writes one order record per call, then waits delayMs before replying. Every call creates a new order, retries included.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order written",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReply"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The flow failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/orders/idempotent": {
+      "post": {
+        "operationId": "createOrderIdempotent",
+        "summary": "Creates an order once per requestKey",
+        "description": "Same write as createOrder, but a repeated requestKey returns the first order instead of writing a second one. Generate one requestKey per intended order and reuse it on every retry.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IdempotentOrderRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Order written, or the earlier order for this requestKey",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderReply"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The flow failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorReply"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/slow": {
+      "get": {
+        "operationId": "slowOperation",
+        "summary": "Waits a number of seconds, then replies",
+        "description": "Sleeps for the given number of seconds, writes a completion marker, then replies. Used to force client timeouts.",
+        "parameters": [
+          {
+            "name": "seconds",
+            "in": "query",
+            "required": true,
+            "description": "How long the flow waits before replying",
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "example": 5
+            }
+          },
+          {
+            "name": "correlationId",
+            "in": "query",
+            "required": false,
+            "description": "Optional caller correlation id, recorded in the ACE audit and activity log. Use agent/session/call.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sleptSeconds": {
+                      "type": "integer",
+                      "format": "int32"
+                    },
+                    "correlationId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "OrderRequest": {
+        "type": "object",
+        "required": [
+          "item",
+          "quantity"
+        ],
+        "properties": {
+          "item": {
+            "type": "string",
+            "example": "widget"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          },
+          "delayMs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Wait after the write, before the reply. Test knob for timeouts.",
+            "example": 0
+          },
+          "correlationId": {
+            "type": "string",
+            "description": "Optional caller correlation id, recorded in the ACE audit and activity log. Use agent/session/call."
+          }
+        }
+      },
+      "IdempotentOrderRequest": {
+        "type": "object",
+        "required": [
+          "item",
+          "quantity",
+          "requestKey"
+        ],
+        "properties": {
+          "item": {
+            "type": "string",
+            "example": "widget"
+          },
+          "quantity": {
+            "type": "integer",
+            "format": "int32",
+            "example": 1
+          },
+          "requestKey": {
+            "type": "string",
+            "description": "Caller-chosen dedupe key, one per intended order",
+            "example": "order-intent-0001"
+          },
+          "delayMs": {
+            "type": "integer",
+            "format": "int32",
+            "example": 0
+          },
+          "correlationId": {
+            "type": "string",
+            "description": "Optional caller correlation id, recorded in the ACE audit and activity log. Use agent/session/call."
+          }
+        }
+      },
+      "OrderReply": {
+        "type": "object",
+        "properties": {
+          "orderId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "duplicate": {
+            "type": "boolean"
+          },
+          "correlationId": {
+            "type": "string"
+          },
+          "seenHeaders": {
+            "type": "object"
+          }
+        }
+      },
+      "ErrorReply": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "bipCode": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "source": {
+            "type": "string"
+          },
+          "correlationId": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  },
+  "x-ibm-configuration": {}
+}

@@ -1,0 +1,39 @@
+BROKER SCHEMA com.demo.agentops
+
+-- The three REST API error handlers share one contract: HTTP 500, a JSON body with the
+-- exception text, the BIP number, which terminal answered, and the correlation id.
+-- The body carries the exception detail on purpose: the test measures what an agent
+-- does with a readable error. A production API would not echo internals.
+
+CREATE COMPUTE MODULE AgentOpsApiInputCatchHandler_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		CREATE FIELD Environment.Variables;
+		CALL BuildErrorReply('catch', 'no exception detail available', InputExceptionList,
+			InputRoot, OutputRoot, OutputLocalEnvironment, Environment.Variables);
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE COMPUTE MODULE AgentOpsApiInputFailureHandler_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		CREATE FIELD Environment.Variables;
+		CALL BuildErrorReply('failure', 'the request failed before an operation ran', InputExceptionList,
+			InputRoot, OutputRoot, OutputLocalEnvironment, Environment.Variables);
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE COMPUTE MODULE AgentOpsApiInputTimeoutHandler_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		CREATE FIELD Environment.Variables;
+		CALL BuildErrorReply('timeout', 'the operation did not reply before the HTTP Input node timed out', InputExceptionList,
+			InputRoot, OutputRoot, OutputLocalEnvironment, Environment.Variables);
+		RETURN TRUE;
+	END;
+END MODULE;

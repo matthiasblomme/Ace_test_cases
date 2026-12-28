@@ -1,0 +1,33 @@
+---
+# AceMcpAgentFailureModes - overrides for the auth runs (Q2).
+# Same as ../overrides/server.conf.yaml plus an MCP credential from an external directory
+# vault. harness/auth-setup.cmd copies this over <work_dir>/overrides/server.conf.yaml and
+# fills in the vault directory.
+
+RestAdminListener:
+  port: 7622
+
+ResourceManagers:
+  HTTPConnector:
+    ListenerPort: 7822
+  HTTPSConnector:
+    ListenerPort: 7862
+
+Credentials:
+  ExternalDirectoryVault:
+    directory: '__VAULT_DIR__'
+
+MCP:
+  Admin:
+    enabled: true
+    port: 7652
+    readOnly: true
+  Runtime:
+    mcpStartMode: 'automatic'
+    port: 7752
+    uriSuffix: '/mcp'
+    sslMode: 'disabled'
+    # Every MCP request must carry this credential as Basic auth.
+    mcpCredentialName: 'agentMcp'
+    # true (the default): the client's Authorization header is forwarded to the flow.
+    propagateIdentity: __PROPAGATE__

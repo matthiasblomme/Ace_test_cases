@@ -1,0 +1,15 @@
+Baseline server console (BIP lines, filtered). No line appears for the abandoned 20 s call at 10:49:57; BIP3051E lines are the catch handler Trace node (localError) for orderId FAIL.
+
+2026-12-07 10:48:33.891832: BIP1990I: Integration server 'AGENTFAIL' starting initialization; version '13.0.9.0' (64-bit)
+2026-12-07 10:49:09.836086: BIP3132I: The HTTP Listener has started listening on port '7822' for 'http' connections.
+2026-12-07 10:49:09.837132: BIP2269I: Deployed resource 'gen.AgentOpsApi' (uuid='gen.AgentOpsApi',type='MessageFlow') started successfully.
+2026-12-07 10:49:12.586220: BIP3132I: The HTTP Listener has started listening on port '7752' for 'MCP Runtime Streamable http' connections.
+2026-12-07 10:49:12.594726: BIP9332I: RestAPI 'AgentOpsApi' has been reloaded successfully.
+2026-12-07 10:49:19.338254: BIP2866I: IBM App Connect Enterprise administration security is inactive.
+2026-12-07 10:49:19.366686: BIP3132I: The HTTP Listener has started listening on port '7622' for 'RestAdmin https' connections.
+2026-12-07 10:49:19.375004: BIP3132I: The HTTP Listener has started listening on port '7652' for 'MCP Streamable https' connections.
+2026-12-07 10:49:19.377260: BIP1991I: Integration server has finished initialization.
+2026-12-07 10:50:30.935258: BIP3051E: Error message '( ['MQROOT' : 0x26a1093eac0]
+2026-12-07 10:51:44.609712: BIP3051E: Error message '( ['MQROOT' : 0x26a1032d9d0]
+2026-12-07 10:53:37.351240: BIP3051E: Error message '( ['MQROOT' : 0x26a1032d9d0]
+2026-12-07 10:56:27.289592: BIP3051E: Error message '( ['MQROOT' : 0x26a10b10510]

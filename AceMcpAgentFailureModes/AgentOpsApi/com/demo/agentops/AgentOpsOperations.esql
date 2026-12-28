@@ -1,0 +1,204 @@
+BROKER SCHEMA com.demo.agentops
+
+-- getOrder: idempotent read. orderId FAIL throws, to test the error contract.
+CREATE COMPUTE MODULE getOrder_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CREATE FIELD Environment.Variables;
+		DECLARE refVars REFERENCE TO Environment.Variables;
+		CALL InitAudit('getOrder', InputRoot.HTTPInputHeader, refVars);
+		CALL ApplyArgumentCorrelation(InputLocalEnvironment.REST.Input.Parameters.correlationId, refVars);
+
+		DECLARE orderId CHARACTER InputLocalEnvironment.REST.Input.Parameters.orderId;
+		SET refVars.Audit.orderId = COALESCE(orderId, '-');
+		IF UPPER(orderId) = 'FAIL' THEN
+			SET refVars.Audit.result = 'exception';
+			THROW USER EXCEPTION MESSAGE 2951 VALUES('Simulated backend failure for orderId', orderId);
+		END IF;
+
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.HTTPReplyHeader."X-Correlation-Id" = refVars.Audit.correlationId;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON');
+		CREATE FIRSTCHILD OF OutputRoot.JSON NAME 'Data';
+		SET OutputRoot.JSON.Data.orderId = orderId;
+		SET OutputRoot.JSON.Data.status = 'OPEN';
+		SET OutputRoot.JSON.Data.item = 'widget';
+		SET OutputRoot.JSON.Data.quantity = 1;
+		SET OutputRoot.JSON.Data.correlationId = refVars.Audit.correlationId;
+		CREATE FIELD OutputRoot.JSON.Data.seenHeaders;
+		CALL CopySeenHeaders(InputRoot.HTTPInputHeader, OutputRoot.JSON.Data.seenHeaders);
+
+		SET refVars.Audit.result = 'ok';
+		SET refVars.Audit.line = AuditLine(refVars.Audit);
+		RETURN TRUE;
+	END;
+END MODULE;
+
+-- createOrder: the naive non-idempotent write. One file per call, then delayMs of
+-- waiting before the reply, so a client timeout lands after the write committed.
+CREATE COMPUTE MODULE createOrder_Write
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CREATE FIELD Environment.Variables;
+		DECLARE refVars REFERENCE TO Environment.Variables;
+		CALL InitAudit('createOrder', InputRoot.HTTPInputHeader, refVars);
+		CALL ApplyArgumentCorrelation(InputRoot.JSON.Data.correlationId, refVars);
+
+		DECLARE orderId CHARACTER 'ORD-' || UUIDASCHAR;
+		CALL BuildOrderRecord(orderId, InputRoot, OutputRoot, refVars);
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		SET OutputLocalEnvironment.Destination.File.Name = orderId || '.json';
+		RETURN TRUE;
+	END;
+END MODULE;
+
+-- createOrderIdempotent: the same write behind a dedupe key. The first call for a
+-- requestKey reserves it inside an ATOMIC block before writing, so a retry that
+-- arrives while the first call is still running is suppressed too.
+-- Limits, by design of a test fixture: the key store is a SHARED ROW, so it is per
+-- integration server, unbounded, and empty after a restart. In production the same
+-- pattern sits on a database unique key or an MQ message id.
+CREATE COMPUTE MODULE createOrderIdempotent_Write
+	DECLARE seenKeys SHARED ROW;
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CREATE FIELD Environment.Variables;
+		DECLARE refVars REFERENCE TO Environment.Variables;
+		CALL InitAudit('createOrderIdempotent', InputRoot.HTTPInputHeader, refVars);
+		CALL ApplyArgumentCorrelation(InputRoot.JSON.Data.correlationId, refVars);
+
+		DECLARE keyValue CHARACTER InputRoot.JSON.Data.requestKey;
+		IF keyValue IS NULL OR keyValue = '' THEN
+			SET keyValue = GetHeader(InputRoot.HTTPInputHeader, 'idempotency-key');
+		END IF;
+		IF keyValue IS NULL OR keyValue = '' THEN
+			SET refVars.Audit.result = 'exception';
+			THROW USER EXCEPTION MESSAGE 2951 VALUES('requestKey is required: generate one per intended order and reuse it on every retry');
+		END IF;
+		SET refVars.Audit.requestKey = keyValue;
+
+		DECLARE existing CHARACTER;
+		DECLARE newId CHARACTER 'ORD-' || UUIDASCHAR;
+		BEGIN ATOMIC
+			SET existing = THE(SELECT ITEM K.orderId FROM seenKeys.Key[] AS K WHERE K.requestKey = keyValue);
+			IF existing IS NULL THEN
+				CREATE LASTCHILD OF seenKeys NAME 'Key';
+				SET seenKeys.Key[<].requestKey = keyValue;
+				SET seenKeys.Key[<].orderId = newId;
+			END IF;
+		END;
+
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		IF existing IS NOT NULL THEN
+			SET refVars.Order.orderId = existing;
+			SET refVars.Order.duplicate = TRUE;
+			SET refVars.Order.delayMs = COALESCE(CAST(InputRoot.JSON.Data.delayMs AS INTEGER), 0);
+			SET refVars.Audit.orderId = existing;
+			SET OutputRoot.Properties = InputRoot.Properties;
+			PROPAGATE TO TERMINAL 'out1';
+			RETURN FALSE;
+		END IF;
+
+		CALL BuildOrderRecord(newId, InputRoot, OutputRoot, refVars);
+		SET OutputLocalEnvironment.Destination.File.Name = newId || '.json';
+		RETURN TRUE;
+	END;
+END MODULE;
+
+-- Shared by both create operations: waits delayMs (the timeout knob), then replies.
+CREATE COMPUTE MODULE createOrder_Reply
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE refVars REFERENCE TO Environment.Variables;
+		DECLARE delayMs INTEGER COALESCE(refVars.Order.delayMs, 0);
+		IF delayMs > 0 THEN
+			DECLARE slept BOOLEAN SLEEP(delayMs);
+		END IF;
+
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 201;
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.HTTPReplyHeader."X-Correlation-Id" = refVars.Audit.correlationId;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON');
+		CREATE FIRSTCHILD OF OutputRoot.JSON NAME 'Data';
+		SET OutputRoot.JSON.Data.orderId = refVars.Order.orderId;
+		SET OutputRoot.JSON.Data.status = 'CREATED';
+		SET OutputRoot.JSON.Data.duplicate = COALESCE(refVars.Order.duplicate, FALSE);
+		SET OutputRoot.JSON.Data.correlationId = refVars.Audit.correlationId;
+
+		IF COALESCE(refVars.Order.duplicate, FALSE) THEN
+			SET refVars.Audit.result = 'duplicate-suppressed';
+		ELSE
+			SET refVars.Audit.result = 'written';
+		END IF;
+		SET refVars.Audit.line = AuditLine(refVars.Audit);
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE PROCEDURE BuildOrderRecord(IN orderId CHARACTER, IN refInRoot REFERENCE,
+		IN refOutRoot REFERENCE, IN refVars REFERENCE)
+-- The written record is the evidence: one file per write, carrying the headers the
+-- flow received so the test can see what the MCP layer passed through.
+BEGIN
+	SET refVars.Order.orderId = orderId;
+	SET refVars.Order.duplicate = FALSE;
+	SET refVars.Order.delayMs = COALESCE(CAST(refInRoot.JSON.Data.delayMs AS INTEGER), 0);
+	SET refVars.Audit.orderId = orderId;
+
+	SET refOutRoot.Properties = refInRoot.Properties;
+	CREATE LASTCHILD OF refOutRoot DOMAIN('JSON');
+	CREATE FIRSTCHILD OF refOutRoot.JSON NAME 'Data';
+	SET refOutRoot.JSON.Data.orderId = orderId;
+	SET refOutRoot.JSON.Data.op = refVars.Audit.op;
+	SET refOutRoot.JSON.Data.item = refInRoot.JSON.Data.item;
+	SET refOutRoot.JSON.Data.quantity = refInRoot.JSON.Data.quantity;
+	SET refOutRoot.JSON.Data.requestKey = refVars.Audit.requestKey;
+	SET refOutRoot.JSON.Data.writtenAt = CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+	SET refOutRoot.JSON.Data.correlationId = refVars.Audit.correlationId;
+	SET refOutRoot.JSON.Data.correlationSource = refVars.Audit.correlationSource;
+	CREATE FIELD refOutRoot.JSON.Data.seenHeaders;
+	CALL CopySeenHeaders(refInRoot.HTTPInputHeader, refOutRoot.JSON.Data.seenHeaders);
+END;
+
+-- slowOperation: sleeps, then writes a completion marker, then replies. The marker
+-- is what proves the flow kept running after the client gave up.
+CREATE COMPUTE MODULE slowOperation_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CREATE FIELD Environment.Variables;
+		DECLARE refVars REFERENCE TO Environment.Variables;
+		CALL InitAudit('slowOperation', InputRoot.HTTPInputHeader, refVars);
+		CALL ApplyArgumentCorrelation(InputLocalEnvironment.REST.Input.Parameters.correlationId, refVars);
+
+		DECLARE seconds INTEGER COALESCE(CAST(InputLocalEnvironment.REST.Input.Parameters.seconds AS INTEGER), 0);
+		IF seconds < 0 THEN
+			SET seconds = 0;
+		END IF;
+		IF seconds > 600 THEN
+			SET seconds = 600;
+		END IF;
+		DECLARE startedAt CHARACTER CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+		IF seconds > 0 THEN
+			DECLARE slept BOOLEAN SLEEP(seconds * 1000);
+		END IF;
+
+		SET OutputLocalEnvironment = InputLocalEnvironment;
+		SET OutputLocalEnvironment.Destination.File.Name = 'slow-' || refVars.Audit.correlationId || '.json';
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.HTTPReplyHeader."X-Correlation-Id" = refVars.Audit.correlationId;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON');
+		CREATE FIRSTCHILD OF OutputRoot.JSON NAME 'Data';
+		SET OutputRoot.JSON.Data.sleptSeconds = seconds;
+		-- CURRENT_TIMESTAMP is fixed for the whole node invocation, so there is no
+		-- finishedAt here: the audit Trace node downstream stamps the finish time.
+		SET OutputRoot.JSON.Data.startedAt = startedAt;
+		SET OutputRoot.JSON.Data.correlationId = refVars.Audit.correlationId;
+
+		SET refVars.Audit.result = 'completed';
+		SET refVars.Audit.line = AuditLine(refVars.Audit);
+		RETURN TRUE;
+	END;
+END MODULE;
