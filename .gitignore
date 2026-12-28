@@ -4,3 +4,4 @@ MQDeadLetterRescuer/*
 ReprocessBackoutMessages/*
 .vscode/settings.json
 CUSTOMER_CHECK.md
+graphify-out/
