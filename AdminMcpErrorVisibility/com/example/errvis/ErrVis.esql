@@ -1,0 +1,29 @@
+BROKER SCHEMA com.example.errvis
+
+CREATE COMPUTE MODULE Throw_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		THROW USER EXCEPTION MESSAGE 2951 VALUES('ERRVIS-MARKER');
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE COMPUTE MODULE Swallow_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		-- Deliberately loses the exception text: the caller only sees "failed".
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 500;
+		SET OutputRoot.JSON.Data.error = 'failed';
+		RETURN TRUE;
+	END;
+END MODULE;
+
+CREATE COMPUTE MODULE Db_Compute
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.JSON.Data.row = THE(SELECT T.ID FROM Database.DEMO AS T);
+		RETURN TRUE;
+	END;
+END MODULE;
