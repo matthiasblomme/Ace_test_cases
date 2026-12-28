@@ -222,6 +222,9 @@ What a bare field-to-field `SET` carries over (attributes, children) versus `FIE
 ### HttpReplyStatusCode
 The three documented ways to set an HTTP reply status (`ReplyStatusCode`, `HTTPReplyHeader`, `HTTPResponseHeader`), in `destinationAndMessage` and `message` compute mode.
 
+### AdminMcpErrorVisibility
+What the admin MCP server on 13.0.10.0 shows of a failed flow: an uncaught error, a caught error and a missing ODBC DSN.
+
 ### NsPrefixForm
 Whether a slashed `nsPrefix` on a schema-qualified flow and subflow breaks the runtime or a headless `mqsicreatebar` build (the Toolkit writes underscores).
 
