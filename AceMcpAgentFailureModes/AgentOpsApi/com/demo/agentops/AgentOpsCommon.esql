@@ -1,0 +1,158 @@
+BROKER SCHEMA com.demo.agentops
+
+-- Shared helpers for every AgentOpsApi operation.
+-- The point of this API is to show what an MCP caller looks like from inside a flow,
+-- so each operation records the HTTP headers it received (credentials masked) and
+-- builds one audit line per call. Header names are matched case-insensitively because
+-- the MCP layer, not the agent, decides how they are spelled on the hop into the flow.
+
+CREATE FUNCTION GetHeader(IN refHeaders REFERENCE, IN lowerName CHARACTER) RETURNS CHARACTER
+BEGIN
+	DECLARE refH REFERENCE TO refHeaders.*[1];
+	WHILE LASTMOVE(refH) DO
+		IF LOWER(FIELDNAME(refH)) = lowerName THEN
+			RETURN CAST(FIELDVALUE(refH) AS CHARACTER);
+		END IF;
+		MOVE refH NEXTSIBLING;
+	END WHILE;
+	RETURN NULL;
+END;
+
+CREATE PROCEDURE CopySeenHeaders(IN refHeaders REFERENCE, IN refTarget REFERENCE)
+-- Every header the flow received, by its received name. Authorization, Cookie and
+-- Proxy-Authorization are reported as present, never copied.
+BEGIN
+	DECLARE refH REFERENCE TO refHeaders.*[1];
+	DECLARE headerName CHARACTER;
+	WHILE LASTMOVE(refH) DO
+		SET headerName = FIELDNAME(refH);
+		IF LOWER(headerName) IN ('authorization', 'cookie', 'proxy-authorization') THEN
+			SET refTarget.{headerName} = 'present (masked)';
+		ELSE
+			SET refTarget.{headerName} = CAST(FIELDVALUE(refH) AS CHARACTER);
+		END IF;
+		MOVE refH NEXTSIBLING;
+	END WHILE;
+END;
+
+CREATE PROCEDURE InitAudit(IN opName CHARACTER, IN refHeaders REFERENCE, IN refVars REFERENCE)
+-- Correlation id: taken from X-Correlation-Id when the caller sent one and it reached
+-- the flow, generated otherwise. correlationSource says which, so a test can tell a
+-- propagated id from a local one.
+BEGIN
+	DECLARE corr CHARACTER GetHeader(refHeaders, 'x-correlation-id');
+	IF corr IS NULL OR corr = '' THEN
+		SET refVars.Audit.correlationId = 'ace-' || UUIDASCHAR;
+		SET refVars.Audit.correlationSource = 'generated';
+	ELSE
+		SET refVars.Audit.correlationId = corr;
+		SET refVars.Audit.correlationSource = 'header';
+	END IF;
+	SET refVars.Audit.op = opName;
+	SET refVars.Audit.mcpSessionId = COALESCE(GetHeader(refHeaders, 'mcp-session-id'), '-');
+	SET refVars.Audit.userAgent = COALESCE(GetHeader(refHeaders, 'user-agent'), '-');
+	SET refVars.Audit.agentName = COALESCE(GetHeader(refHeaders, 'x-agent-name'), '-');
+	IF GetHeader(refHeaders, 'authorization') IS NULL THEN
+		SET refVars.Audit.authorization = 'absent';
+	ELSE
+		SET refVars.Audit.authorization = 'present';
+	END IF;
+	SET refVars.Audit.requestKey = '-';
+	SET refVars.Audit.orderId = '-';
+	SET refVars.Audit.result = 'started';
+END;
+
+CREATE PROCEDURE ApplyArgumentCorrelation(IN argValue CHARACTER, IN refVars REFERENCE)
+-- Fix for Q3. MCP.Runtime forwards no client header except Authorization, so an id the
+-- agent wants to see in ACE has to travel as a tool argument. A header still wins when
+-- one ever arrives; otherwise the argument replaces the generated id.
+BEGIN
+	IF refVars.Audit.correlationSource = 'generated' AND argValue IS NOT NULL AND argValue <> '' THEN
+		SET refVars.Audit.correlationId = argValue;
+		SET refVars.Audit.correlationSource = 'argument';
+	END IF;
+END;
+
+CREATE FUNCTION AuditLine(IN refAudit REFERENCE) RETURNS CHARACTER
+BEGIN
+	-- No timestamp here: CURRENT_TIMESTAMP is fixed per node invocation, so the audit
+	-- Trace node stamps the line when it writes it.
+	RETURN 'op=' || COALESCE(refAudit.op, '-')
+		|| ' result=' || COALESCE(refAudit.result, '-')
+		|| ' correlationId=' || COALESCE(refAudit.correlationId, '-')
+		|| ' correlationSource=' || COALESCE(refAudit.correlationSource, '-')
+		|| ' agentName=' || COALESCE(refAudit.agentName, '-')
+		|| ' mcpSessionId=' || COALESCE(refAudit.mcpSessionId, '-')
+		|| ' userAgent=' || COALESCE(refAudit.userAgent, '-')
+		|| ' authorization=' || COALESCE(refAudit.authorization, '-')
+		|| ' requestKey=' || COALESCE(refAudit.requestKey, '-')
+		|| ' orderId=' || COALESCE(refAudit.orderId, '-');
+END;
+
+CREATE PROCEDURE CopyMessageHeaders(IN refIn REFERENCE, IN refOut REFERENCE)
+-- Copies every parser-owned header (Properties, HTTPInputHeader) but not the body.
+BEGIN
+	DECLARE I INTEGER 1;
+	DECLARE J INTEGER CARDINALITY(refIn.*[]);
+	WHILE I < J DO
+		SET refOut.*[I] = refIn.*[I];
+		SET I = I + 1;
+	END WHILE;
+END;
+
+CREATE PROCEDURE GetExceptionDetail(IN refExceptionList REFERENCE,
+		OUT messageNumber INTEGER, OUT messageDetail CHARACTER)
+-- Collects the inserts of every numbered record, top to bottom, so the reply carries
+-- the user exception text and its values rather than only the outermost BIP2230.
+BEGIN
+	DECLARE refException REFERENCE TO refExceptionList.*[1];
+	DECLARE detail CHARACTER '';
+	DECLARE insertIndex INTEGER;
+	DECLARE insertText CHARACTER;
+	WHILE LASTMOVE(refException) DO
+		IF refException.Number IS NOT NULL THEN
+			SET messageNumber = refException.Number;
+			SET insertIndex = 1;
+			WHILE insertIndex <= CARDINALITY(refException.Insert[]) DO
+				SET insertText = refException.Insert[insertIndex].Text;
+				IF insertText IS NOT NULL AND insertText <> '' THEN
+					SET detail = detail || insertText || ' | ';
+				END IF;
+				SET insertIndex = insertIndex + 1;
+			END WHILE;
+		END IF;
+		MOVE refException LASTCHILD;
+	END WHILE;
+	IF detail = '' THEN
+		SET messageDetail = NULL;
+	ELSE
+		SET messageDetail = SUBSTRING(detail FROM 1 FOR LENGTH(detail) - 3);
+	END IF;
+END;
+
+CREATE PROCEDURE BuildErrorReply(IN sourceName CHARACTER, IN fallbackText CHARACTER,
+		IN refExceptionList REFERENCE, IN refInRoot REFERENCE, IN refOutRoot REFERENCE,
+		IN refOutLocalEnv REFERENCE, IN refVars REFERENCE)
+BEGIN
+	DECLARE messageNumber INTEGER;
+	DECLARE messageDetail CHARACTER;
+	CALL GetExceptionDetail(refExceptionList, messageNumber, messageDetail);
+
+	IF refVars.Audit.correlationId IS NULL THEN
+		-- Failed before an operation started its audit (routing, parse).
+		CALL InitAudit('unknown', refInRoot.HTTPInputHeader, refVars);
+	END IF;
+	SET refVars.Audit.result = sourceName;
+	SET refVars.Audit.line = AuditLine(refVars.Audit);
+
+	SET refOutLocalEnv.Destination.HTTP.ReplyStatusCode = 500;
+	SET refOutRoot.Properties = refInRoot.Properties;
+	SET refOutRoot.HTTPReplyHeader."X-Correlation-Id" = refVars.Audit.correlationId;
+	CREATE LASTCHILD OF refOutRoot DOMAIN('JSON');
+	CREATE FIRSTCHILD OF refOutRoot.JSON NAME 'Data';
+	SET refOutRoot.JSON.Data.status = 'internal server error';
+	SET refOutRoot.JSON.Data.description = COALESCE(messageDetail, fallbackText);
+	SET refOutRoot.JSON.Data.bipCode = messageNumber;
+	SET refOutRoot.JSON.Data.source = sourceName;
+	SET refOutRoot.JSON.Data.correlationId = refVars.Audit.correlationId;
+END;

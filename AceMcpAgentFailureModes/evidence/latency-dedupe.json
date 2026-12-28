@@ -1,0 +1,1 @@
+{"idempotent_new_key_ms_median": 7.0, "idempotent_repeat_key_ms_median": 10.0, "getOrder_ms_median": 14.5, "n": 20, "note": "hardened server, MCP auth on, sequential calls over one MCP connection, delayMs 0"}

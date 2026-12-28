@@ -1,0 +1,28 @@
+---
+# AceMcpAgentFailureModes - integration server overrides (baseline run, no MCP auth).
+# Copy to <work_dir>/overrides/server.conf.yaml next to AgentOpsApi/mcptools.json.
+# Port block 7622 / 7822 / 7862 / 7652 / 7752 so it coexists with AceMcpDemo (76x0/78x0/77x0).
+
+RestAdminListener:
+  port: 7622
+
+ResourceManagers:
+  HTTPConnector:
+    ListenerPort: 7822
+  HTTPSConnector:
+    ListenerPort: 7862
+
+MCP:
+  Admin:
+    enabled: true
+    port: 7652
+    readOnly: true
+  Runtime:
+    mcpStartMode: 'automatic'
+    port: 7752
+    uriSuffix: '/mcp'
+    # Plain HTTP keeps the scripted client stdlib-only. Localhost test fixture only.
+    sslMode: 'disabled'
+    # Baseline: no credential. The auth runs switch to server/overrides-auth/.
+    mcpCredentialName: ''
+    propagateIdentity: true

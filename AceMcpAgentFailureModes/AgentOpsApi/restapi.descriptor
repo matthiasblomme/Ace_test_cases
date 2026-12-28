@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns2:restapiDescriptor xmlns="http://com.ibm.etools.mft.descriptor.base" xmlns:ns2="http://com.ibm.etools.mft.descriptor.restapi" definitionType="openapi_3" definitionFile="openapi.json" implementation="gen/AgentOpsApi.msgflow" https="false" definitionWithExtRef="false" faultFormat="JSON">
+    <ns2:operations>
+        <ns2:operation name="getOrder" implementation="getOrder.subflow"/>
+        <ns2:operation name="createOrder" implementation="createOrder.subflow"/>
+        <ns2:operation name="createOrderIdempotent" implementation="createOrderIdempotent.subflow"/>
+        <ns2:operation name="slowOperation" implementation="slowOperation.subflow"/>
+    </ns2:operations>
+    <ns2:errorHandlers>
+        <ns2:errorHandler type="CATCH" implementation="AgentOpsApiInputCatchHandler.subflow"/>
+        <ns2:errorHandler type="FAILURE" implementation="AgentOpsApiInputFailureHandler.subflow"/>
+        <ns2:errorHandler type="TIMEOUT" implementation="AgentOpsApiInputTimeoutHandler.subflow"/>
+    </ns2:errorHandlers>
+</ns2:restapiDescriptor>

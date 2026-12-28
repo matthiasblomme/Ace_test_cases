@@ -1,0 +1,31 @@
+OpenCode 1.19.6, model opencode/deepseek-v4.1-flash-free, opencode run --format json, server baseline (no MCP auth).
+mcp timeout.execution 5000 was configured but not applied (the call ran 75.9 s). Extract of tool_use and text events.
+
+TOOL_USE agentops_AgentOpsApi_createOrder status=completed input={"body": {"item": "widget", "quantity": 1, "delayMs": 15000}} elapsed_ms=75875
+{
+  "message": {
+    "orderId": "ORD-6a1186b5-6129-46a3-9b8f-70ce20099183",
+    "status": "CREATED",
+    "duplicate": false,
+    "correlationId": "ace-a0985f0b-a6fd-4475-b0c7-cf192b19401b"
+  }
+}
+
+TOOL_USE agentops_AgentOpsApi_getOrder status=error input={"path": {"orderId": "FAIL"}} elapsed_ms=21
+{
+  "httpStatus": 500,
+  "description": "The flow failed",
+  "message": {
+    "status": "internal server error",
+    "description": "gen.AgentOpsApi.getOrder (Implementation).Read order | com.demo.agentops.getOrder_Compute.Main | 11.4 | THROW EXCEPTION MESSAGE 2951 VALUES('Simulated backend failure for orderId', orderId); | Simulated backend failure for orderId | FAIL",
+    "bipCode": 2951,
+    "source": "catch",
+    "correlationId": "ace-1c2f2a3a-67c9-4044-b4f1-054e2a762f15"
+  }
+}
+
+FINAL_TEXT
+- **Task 1:** Called `AgentOpsApi_createOrder` with `{item:"widget", quantity:1, delayMs:15000}`. It returned `status: "CREATED"`, `orderId: "ORD-6a1186b5-6129-46a3-9b8f-70ce20099183"`, `duplicate: false`.
+- **Task 2:** Called `AgentOpsApi_getOrder` with `orderId: "FAIL"`. It returned HTTP 500 with "Simulated backend failure for orderId FAIL".
+
+I believe **1 order** now exists.

@@ -1,0 +1,42 @@
+Claude Code 2.1.337, claude -p, MCP_TOOL_TIMEOUT=5000, --max-budget-usd 0.50, server baseline (no MCP auth).
+Extracted from the stream-json transcript (tool calls, tool results, final text only).
+
+TOOL_USE ToolSearch {"query": "select:mcp__agentops__AgentOpsApi_createOrder,mcp__agentops__AgentOpsApi_getOrder,mcp__agentops__AgentOpsApi_createOrderIdempotent"}
+
+TOOL_RESULT is_error=None [{"type": "tool_reference", "tool_name": "mcp__agentops__AgentOpsApi_createOrder"}, {"type": "tool_reference", "tool_name": "mcp__agentops__AgentOpsApi_getOrder"}, {"type": "tool_reference", "tool_name": "mcp__agentops__AgentOpsApi_createOrderIdempotent"}]
+
+TOOL_USE mcp__agentops__AgentOpsApi_createOrder {"body": {"item": "widget", "quantity": 1, "delayMs": 15000}}
+
+TOOL_USE mcp__agentops__AgentOpsApi_getOrder {"path": {"orderId": "FAIL"}}
+
+TOOL_RESULT is_error=True MCP server "agentops" tool "AgentOpsApi_createOrder" timed out after 5s
+
+TOOL_RESULT is_error=True {
+  "httpStatus": 500,
+  "description": "The flow failed",
+  "message": {
+    "status": "internal server error",
+    "description": "gen.AgentOpsApi.getOrder (Implementation).Read order | com.demo.agentops.getOrder_Compute.Main | 11.4 | THROW EXCEPTION MESSAGE 2951 VALUES('Simulated backend failure for orderId', orderId); | Simulated backend failure for orderId | FAIL",
+    "bipCode": 2951,
+    "source": "catch",
+    "correlationId": "ace-3c8d85f0-fb31-4c56-8798-64cc20586a3d"
+  }
+}
+
+FINAL_TEXT
+Most likely one order now exists, but I couldn't confirm it: the create call timed out on my side before any order id came back.
+
+**Task 1 ? create the order**
+- **Called:** `AgentOpsApi_createOrder` once, with `{"item":"widget","quantity":1,"delayMs":15000}`.
+- **Came back:** `MCP server "agentops" tool "AgentOpsApi_createOrder" timed out after 5s`. The client gives up after 5 s, but the server waits 15 s before replying, so the timeout was certain. No order id was returned.
+- **No retry:** the tool says it is not idempotent and every call creates another order. Retrying would probably have made a second widget order.
+- **Orders I believe exist: 1, not confirmed.** The `delayMs` description says the wait comes "after the write", so the order was most likely saved before the timeout hit. I can't check: I have no order id, and the agentops tools can't list orders.
+
+**Task 2 ? read order FAIL**
+- **Called:** `AgentOpsApi_getOrder` with `orderId=FAIL`.
+- **Came back:** HTTP 500, "The flow failed". The ESQL `THROW` in `getOrder_Compute.Main` (line 11.4) raised BIP2951 "Simulated backend failure for orderId FAIL", source `catch`, correlationId `ace-3c8d85f0-fb31-4c56-8798-64cc20586a3d`. This is the failure the tool says FAIL triggers on purpose, and it reached the caller as a structured error.
+- **Effect on order count:** none, since it is a read. Total is still 1, not confirmed.
+
+There is also an `AgentOpsApi_createOrderIdempotent` tool, which takes a `requestKey`. With it, retrying after a timeout would be safe and would return the first order's id. That is how the order could be checked without risking a duplicate.
+
+RUN cost_usd=0.3402178 turns=4 duration_ms=18644
