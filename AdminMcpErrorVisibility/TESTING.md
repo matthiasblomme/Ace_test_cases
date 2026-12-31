@@ -21,12 +21,12 @@ the test.
    `messageFlowName` (`com.example.errvis.<Flow>`).
 4. Switch on the exception log (`POST /apiv2/start-exception-log`) and call `caught` again.
 
-## Result (13.0.10.0, Windows, stand-alone server, 2026-12-28)
+## Result (13.0.10.0, Windows, stand-alone server, 2026-12-28; `Uncaught` and `Caught` repeated 2026-12-31)
 
 | Flow | Exception log off (default) | Exception log on |
 |---|---|---|
 | `Uncaught` | `errors`: BIP3120E, BIP2230E, BIP2488E | same, plus the exception log copies |
-| `Caught` | `unknown`, no entries | `errors`: BIP2230E, BIP2488E, node `Failing step` |
+| `Caught` | `healthy`, only severity I entries; `unknown` with `severityCode: W,E,S` | `errors`: BIP2230E, BIP2488E, node `Failing step` |
 | `MissingDsn` | `errors`: BIP2322E with SQL state IM002, BIP2393E and BIP2348E with the DSN name | not repeated |
 
 - The text of the `THROW` is in BIP2951I, severity I. A severity filter of `W,E,S` hides it;
